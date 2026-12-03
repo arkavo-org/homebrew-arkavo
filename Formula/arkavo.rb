@@ -1,19 +1,19 @@
 class Arkavo < Formula
   desc "Instant, secure orchestration for AI agents"
   homepage "https://github.com/arkavo-org/arkavo-edge"
-  version "0.107.0"
+  version "0.107.1"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/arkavo-org/arkavo-edge/releases/download/0.107.0/arkavo-0.107.0-aarch64-apple-darwin.tar.gz"
-      sha256 "03f57834a0f0cf037c57078010dd0fc1c9eeffa0da7b274a32e1f818232eda32"
+      url "https://github.com/arkavo-org/arkavo-edge/releases/download/0.107.1/arkavo-0.107.1-aarch64-apple-darwin.tar.gz"
+      sha256 "51454c5c5a203d74eb9b82ac33605b8686573b2a6a8a978c437ef79bec1cfa0e"
     end
   end
 
   on_linux do
     if Hardware::CPU.intel?
-      url "https://github.com/arkavo-org/arkavo-edge/releases/download/0.107.0/arkavo-0.107.0-x86_64-linux.tar.gz"
-      sha256 "9466b7fe8fa5da5352d2cf858aca78e617f90ce90e5bb58c14d468ada67bc588"
+      url "https://github.com/arkavo-org/arkavo-edge/releases/download/0.107.1/arkavo-0.107.1-x86_64-linux.tar.gz"
+      sha256 "527e4783b94df41bd5fb0bffa58bd05228d329db378b0b569de9a1bcffe0ee10"
     end
   end
 
