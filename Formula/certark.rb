@@ -8,9 +8,9 @@ class Certark < Formula
   # which writes the version into the three URLs and the sum under each.
 
   on_macos do
-    # The release binary has a minimum of macOS 14. There is no build for Intel
+    # The release binary has a minimum of macOS 27. There is no build for Intel
     # Macs, so there is no URL for one and Homebrew refuses the formula there.
-    depends_on macos: :sonoma
+    depends_on macos: :golden_gate
 
     on_arm do
       url "https://github.com/arkavo-org/registration-authority/releases/download/0.0.0/certark-0.0.0-aarch64-apple-darwin.tar.gz"

@@ -31,14 +31,26 @@ The formula is automatically updated via GitHub Actions when a new release is pu
 
 ## certark
 
-[certark](https://github.com/arkavo-org/registration-authority#certark-acme-client-for-merkle-tree-certificates) is an ACME client for Merkle Tree Certificates, for macOS 14 or later on Apple silicon and for Linux on x86_64 and arm64 with glibc 2.34 or later (Debian 12, Ubuntu 22.04, RHEL 9).
+[certark](https://github.com/arkavo-org/registration-authority#certark-acme-client-for-merkle-tree-certificates) is an ACME client for Merkle Tree Certificates, for macOS 27 or later on Apple silicon and for Linux on x86_64 and arm64 with glibc 2.34 or later (Debian 12, Ubuntu 22.04, RHEL 9).
 
-The formula holds a placeholder (version 0.0.0) until the first release that contains `certark`; the install below works after the "Update certark formula" workflow has written that release into it.
+The formula holds a placeholder (version 0.0.0) until the first release that contains `certark`; the installs below work after the "Update certark formula" workflow has written that release into it.
+
+In one step, with the full name. Homebrew adds the tap and trusts this one formula:
 
 ```bash
 brew install arkavo-org/arkavo/certark
 certark --version
 ```
+
+Or add the tap and trust it, after which the short name works for `certark` and for everything else in the tap:
+
+```bash
+brew tap arkavo-org/arkavo
+brew trust arkavo-org/arkavo
+brew install certark
+```
+
+Since Homebrew 7, adding a tap is not enough for the short name: without `brew trust`, `brew install certark` answers "Refusing to load formula ... from untrusted tap".
 
 `Formula/certark.rb` installs the prebuilt binary from a release of [arkavo-org/registration-authority](https://github.com/arkavo-org/registration-authority). The "Update certark formula" workflow asks for that repository's latest release every six hours. It changes the formula only for an immutable, bare `MAJOR.MINOR.PATCH` release that is neither a draft nor a prerelease, after `gh attestation verify` has accepted `SHA256SUMS` and each of the three archives as built for that tag, from the commit the tag names, by the revision of the release workflow that commit pins, and after each archive matches its one line in `SHA256SUMS`. It needs no secret: the release pipeline holds no credential for this repository. To update by hand, run the workflow from the Actions tab, with a version or with none for the latest release.
 
