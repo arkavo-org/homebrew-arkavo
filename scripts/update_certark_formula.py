@@ -49,6 +49,14 @@ def sums_for(version, sums_text):
 
 def places(formula):
     """For each target, the match of its URL line and the sum line under it."""
+    # Homebrew takes the last `url` and the last `sha256` it reads, so there
+    # must be no others than the three pairs found below.
+    for directive in ("url", "sha256"):
+        count = len(re.findall(rf"^\s*{directive}\s", formula, re.MULTILINE))
+        if count != len(TARGETS):
+            raise SystemExit(
+                f"the formula has {count} `{directive}` lines, expected {len(TARGETS)}"
+            )
     found = {}
     for target in TARGETS:
         pattern = re.compile(

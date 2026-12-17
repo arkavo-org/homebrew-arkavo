@@ -31,14 +31,16 @@ The formula is automatically updated via GitHub Actions when a new release is pu
 
 ## certark
 
-[certark](https://github.com/arkavo-org/registration-authority#certark-acme-client-for-merkle-tree-certificates) is an ACME client for Merkle Tree Certificates, for macOS on Apple silicon and for Linux on x86_64 and arm64.
+[certark](https://github.com/arkavo-org/registration-authority#certark-acme-client-for-merkle-tree-certificates) is an ACME client for Merkle Tree Certificates, for macOS 14 or later on Apple silicon and for Linux on x86_64 and arm64.
+
+The formula holds a placeholder (version 0.0.0) until the first release that contains `certark`; the install below works after the "Update certark formula" workflow has written that release into it.
 
 ```bash
 brew install arkavo-org/arkavo/certark
 certark --version
 ```
 
-`Formula/certark.rb` installs the prebuilt binary from a release of [arkavo-org/registration-authority](https://github.com/arkavo-org/registration-authority). The "Update certark formula" workflow asks for that repository's latest release every six hours. It changes the formula only for a bare `MAJOR.MINOR.PATCH` release that is neither a draft nor a prerelease, after `gh attestation verify` has accepted `SHA256SUMS` and each of the three archives as built by the release workflow for that tag, and after each archive matches its one line in `SHA256SUMS`. It needs no secret: the release pipeline holds no credential for this repository. To update by hand, run the workflow from the Actions tab, with a version or with none for the latest release.
+`Formula/certark.rb` installs the prebuilt binary from a release of [arkavo-org/registration-authority](https://github.com/arkavo-org/registration-authority). The "Update certark formula" workflow asks for that repository's latest release every six hours. It changes the formula only for an immutable, bare `MAJOR.MINOR.PATCH` release that is neither a draft nor a prerelease, after `gh attestation verify` has accepted `SHA256SUMS` and each of the three archives as built for that tag, from the commit the tag names, by the revision of the release workflow that commit pins, and after each archive matches its one line in `SHA256SUMS`. It needs no secret: the release pipeline holds no credential for this repository. To update by hand, run the workflow from the Actions tab, with a version or with none for the latest release.
 
 ## License
 
