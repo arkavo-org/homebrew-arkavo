@@ -143,15 +143,23 @@ jobs:
           COMMIT="$(jq -r '.object.sha' <<< "${TAG_OBJECT}")"
           [[ "${COMMIT}" =~ ^[0-9a-f]{40}$ ]]
 
-          # The revision of the release workflow that this commit asks for.
+          # The revision of the release workflow that this commit asks for: the `uses` of the one
+          # job that calls it, read from the parsed file, so that a comment or another field
+          # cannot stand in for it. It must be a full commit SHA.
           gh api "repos/${SOURCE_REPO}/contents/.github/workflows/release.yml?ref=${COMMIT}" \
             -H "Accept: application/vnd.github.raw" > caller-release.yml
-          PINS="$(grep -oE "${SIGNER_WORKFLOW//./\\.}@[0-9a-f]{40}" caller-release.yml | sort -u)"
-          if [[ "$(grep -c . <<< "${PINS}")" -ne 1 ]]; then
-            echo "ERROR: release.yml at ${COMMIT} does not pin exactly one revision of the release workflow" >&2
-            exit 1
-          fi
-          SIGNER_DIGEST="${PINS##*@}"
+          SIGNER_DIGEST="$(ruby -ryaml -e '
+            doc = YAML.safe_load(File.read(ARGV[0]))
+            jobs = doc.is_a?(Hash) ? doc["jobs"] : nil
+            abort "ERROR: release.yml has no jobs" unless jobs.is_a?(Hash)
+            calls = jobs.values.map { |job| job.is_a?(Hash) ? job["uses"] : nil }
+                        .select { |uses| uses.is_a?(String) && uses.start_with?("arkavo-org/release-workflows/") }
+            abort "ERROR: release.yml does not call the release workflow exactly once" unless calls.length == 1
+            pin = /\A#{Regexp.escape(ARGV[1])}@([0-9a-f]{40})\z/.match(calls[0])
+            abort "ERROR: release.yml does not pin the release workflow by a full commit SHA" unless pin
+            puts pin[1]
+          ' caller-release.yml "${SIGNER_WORKFLOW}")"
+          [[ "${SIGNER_DIGEST}" =~ ^[0-9a-f]{40}$ ]]
 
           FILES=(SHA256SUMS)
           for target in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
