@@ -1,0 +1,167 @@
+# Keeps Formula/certark.rb at the latest release of arkavo-org/registration-authority.
+#
+# The tap asks for the latest release on a schedule, so the release pipeline of
+# registration-authority holds no credential for this repository.
+#
+# Nothing is committed unless:
+# - the version is bare MAJOR.MINOR.PATCH and the release is neither a draft nor a prerelease;
+# - the release has all three certark archives and SHA256SUMS;
+# - GitHub's build provenance attestation verifies for SHA256SUMS and for each archive, signed
+#   by the release workflow of arkavo-org/release-workflows for exactly that tag;
+# - each downloaded archive has the sum SHA256SUMS gives it, and SHA256SUMS has exactly one sum
+#   for each.
+# A release without certark (every release before certark shipped) is not an error.
+
+name: Update certark formula
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release of arkavo-org/registration-authority (bare MAJOR.MINOR.PATCH). Empty: the latest release."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-certark
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  SOURCE_REPO: arkavo-org/registration-authority
+  SIGNER_WORKFLOW: arkavo-org/release-workflows/.github/workflows/rust-release.yml
+
+jobs:
+  update:
+    name: Update Formula/certark.rb
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Find the release and decide whether the formula changes
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${INPUT_VERSION}" ]]; then
+            VERSION="${INPUT_VERSION}"
+          else
+            VERSION="$(gh api "repos/${SOURCE_REPO}/releases/latest" --jq '.tag_name')"
+          fi
+          # Checked before the value is used for anything.
+          if [[ ! "${VERSION}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "ERROR: release tag is not a bare MAJOR.MINOR.PATCH version" >&2
+            exit 1
+          fi
+
+          STATE="$(gh release view "${VERSION}" --repo "${SOURCE_REPO}" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')"
+          if [[ "${STATE}" != "false false" ]]; then
+            echo "ERROR: release ${VERSION} is a draft or a prerelease" >&2
+            exit 1
+          fi
+
+          ASSETS="$(gh release view "${VERSION}" --repo "${SOURCE_REPO}" --json assets --jq '.assets[].name')"
+          FOUND=0
+          for target in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            if grep -qxF "certark-${VERSION}-${target}.tar.gz" <<< "${ASSETS}"; then
+              FOUND=$((FOUND + 1))
+            fi
+          done
+          if [[ "${FOUND}" -eq 0 ]]; then
+            echo "::notice::Release ${VERSION} has no certark archives; nothing to do."
+            echo "update=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if [[ "${FOUND}" -ne 3 ]] || ! grep -qxF "SHA256SUMS" <<< "${ASSETS}"; then
+            echo "ERROR: release ${VERSION} has ${FOUND} of 3 certark archives, or no SHA256SUMS" >&2
+            exit 1
+          fi
+
+          CURRENT="$(python3 -I scripts/update_certark_formula.py --current Formula/certark.rb)"
+          if [[ "${CURRENT}" == "${VERSION}" ]]; then
+            echo "::notice::Formula/certark.rb is already at ${VERSION}."
+            echo "update=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          NEWEST="$(printf '%s\n%s\n' "${CURRENT}" "${VERSION}" | sort -V | tail -n 1)"
+          if [[ "${NEWEST}" != "${VERSION}" ]]; then
+            echo "ERROR: ${VERSION} is older than the formula's ${CURRENT}" >&2
+            exit 1
+          fi
+
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "update=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Download the release files and verify them
+        if: steps.release.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/release"
+          cd "${RUNNER_TEMP}/release"
+          FILES=(SHA256SUMS)
+          for target in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            FILES+=("certark-${VERSION}-${target}.tar.gz")
+          done
+          for file in "${FILES[@]}"; do
+            gh release download "${VERSION}" --repo "${SOURCE_REPO}" --pattern "${file}"
+            test -f "${file}"
+          done
+
+          # Built and signed by the release workflow, for this tag of this repository.
+          for file in "${FILES[@]}"; do
+            gh attestation verify "${file}" \
+              --repo "${SOURCE_REPO}" \
+              --signer-workflow "${SIGNER_WORKFLOW}" \
+              --source-ref "refs/tags/${VERSION}" \
+              --predicate-type https://slsa.dev/provenance/v1 \
+              --deny-self-hosted-runners
+          done
+
+          # The archives are the files SHA256SUMS describes.
+          : > certark.sums
+          for file in "${FILES[@]:1}"; do
+            grep -F "  ${file}" SHA256SUMS | grep -xE "[0-9a-f]{64}  ${file//./\\.}" >> certark.sums
+          done
+          test "$(wc -l < certark.sums)" -eq 3
+          sha256sum --check --strict certark.sums
+
+      - name: Write the version and sums into the formula
+        if: steps.release.outputs.update == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/update_certark_formula.py Formula/certark.rb "${VERSION}" "${RUNNER_TEMP}/release/SHA256SUMS"
+          ruby -c Formula/certark.rb
+          git diff --stat
+
+      - name: Commit and push
+        if: steps.release.outputs.update == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- Formula/certark.rb; then
+            echo "ERROR: the formula did not change" >&2
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/certark.rb
+          git commit -m "certark ${VERSION}"
+          git push
