@@ -50,7 +50,7 @@ brew trust arkavo-org/arkavo
 brew install certark
 ```
 
-Since Homebrew 7, adding a tap is not enough for the short name: without `brew trust`, `brew install certark` answers "Refusing to load formula ... from untrusted tap".
+With Homebrew 7.0 (tried with 7.0.21), adding a tap is not enough for the short name: without `brew trust`, `brew install certark` answers "Refusing to load formula ... from untrusted tap".
 
 `Formula/certark.rb` installs the prebuilt binary from a release of [arkavo-org/registration-authority](https://github.com/arkavo-org/registration-authority). The "Update certark formula" workflow asks for that repository's latest release every six hours. It changes the formula only for an immutable, bare `MAJOR.MINOR.PATCH` release that is neither a draft nor a prerelease, after `gh attestation verify` has accepted `SHA256SUMS` and each of the three archives as built for that tag, from the commit the tag names, by the revision of the release workflow that commit pins, and after each archive matches its one line in `SHA256SUMS`. It needs no secret: the release pipeline holds no credential for this repository. To update by hand, run the workflow from the Actions tab, with a version or with none for the latest release.
 
