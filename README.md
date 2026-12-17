@@ -31,7 +31,7 @@ The formula is automatically updated via GitHub Actions when a new release is pu
 
 ## certark
 
-[certark](https://github.com/arkavo-org/registration-authority#certark-acme-client-for-merkle-tree-certificates) is an ACME client for Merkle Tree Certificates, for macOS 14 or later on Apple silicon and for Linux on x86_64 and arm64.
+[certark](https://github.com/arkavo-org/registration-authority#certark-acme-client-for-merkle-tree-certificates) is an ACME client for Merkle Tree Certificates, for macOS 14 or later on Apple silicon and for Linux on x86_64 and arm64 with glibc 2.34 or later (Debian 12, Ubuntu 22.04, RHEL 9).
 
 The formula holds a placeholder (version 0.0.0) until the first release that contains `certark`; the install below works after the "Update certark formula" workflow has written that release into it.
 
