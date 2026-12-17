@@ -1,0 +1,258 @@
+# Keeps Formula/certark.rb at the latest release of arkavo-org/registration-authority.
+#
+# The tap asks for the latest release on a schedule, so the release pipeline of
+# registration-authority holds no credential for this repository.
+#
+# Nothing is committed unless:
+# - the version is bare MAJOR.MINOR.PATCH and the release is immutable and neither a draft nor
+#   a prerelease, when first read and again just before the push;
+# - the release has exactly one of each of the three certark archives and of SHA256SUMS, and
+#   each downloaded file has the SHA-256 the release records for it;
+# - GitHub's build provenance attestation verifies for SHA256SUMS and for each archive: signed
+#   by the release workflow of arkavo-org/release-workflows, at the revision that release.yml
+#   pins in the tagged commit, built from the commit the annotated tag names, for that tag;
+# - each archive has the sum SHA256SUMS gives it, and SHA256SUMS has exactly one sum for each.
+# A release without certark (every release before certark shipped) is not an error.
+
+name: Update certark formula
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release of arkavo-org/registration-authority (bare MAJOR.MINOR.PATCH). Empty: the latest release."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-certark
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  SOURCE_REPO: arkavo-org/registration-authority
+  SIGNER_WORKFLOW: arkavo-org/release-workflows/.github/workflows/rust-release.yml
+
+jobs:
+  update:
+    name: Update Formula/certark.rb
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Find the release and decide whether the formula changes
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          SEMVER='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          # One reading of the release; everything below is decided from this copy.
+          RELEASE="${RUNNER_TEMP}/release.json"
+          if [[ -n "${INPUT_VERSION}" ]]; then
+            if [[ ! "${INPUT_VERSION}" =~ ${SEMVER} ]]; then
+              echo "ERROR: the version is not a bare MAJOR.MINOR.PATCH version" >&2
+              exit 1
+            fi
+            gh api "repos/${SOURCE_REPO}/releases/tags/${INPUT_VERSION}" > "${RELEASE}"
+          else
+            gh api "repos/${SOURCE_REPO}/releases/latest" > "${RELEASE}"
+          fi
+          VERSION="$(jq -r '.tag_name' "${RELEASE}")"
+          # Checked before the value is used for anything.
+          if [[ ! "${VERSION}" =~ ${SEMVER} ]]; then
+            echo "ERROR: release tag is not a bare MAJOR.MINOR.PATCH version" >&2
+            exit 1
+          fi
+          if [[ -n "${INPUT_VERSION}" && "${VERSION}" != "${INPUT_VERSION}" ]]; then
+            echo "ERROR: asked for ${INPUT_VERSION}, got release ${VERSION}" >&2
+            exit 1
+          fi
+          if [[ "$(jq -r '.draft == false and .prerelease == false' "${RELEASE}")" != "true" ]]; then
+            echo "ERROR: release ${VERSION} is a draft or a prerelease" >&2
+            exit 1
+          fi
+
+          FOUND=0
+          for target in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            COUNT="$(jq --arg name "certark-${VERSION}-${target}.tar.gz" '[.assets[] | select(.name == $name)] | length' "${RELEASE}")"
+            FOUND=$((FOUND + COUNT))
+          done
+          if [[ "${FOUND}" -eq 0 ]]; then
+            echo "::notice::Release ${VERSION} has no certark archives; nothing to do."
+            echo "update=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          CURRENT="$(python3 -I scripts/update_certark_formula.py --current Formula/certark.rb)"
+          if [[ "${CURRENT}" == "${VERSION}" ]]; then
+            echo "::notice::Formula/certark.rb is already at ${VERSION}."
+            echo "update=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          NEWEST="$(printf '%s\n%s\n' "${CURRENT}" "${VERSION}" | sort -V | tail -n 1)"
+          if [[ "${NEWEST}" != "${VERSION}" ]]; then
+            echo "ERROR: ${VERSION} is older than the formula's ${CURRENT}" >&2
+            exit 1
+          fi
+
+          # A release whose files can still be replaced is not used.
+          if [[ "$(jq -r '.immutable == true' "${RELEASE}")" != "true" ]]; then
+            echo "ERROR: release ${VERSION} is not immutable" >&2
+            exit 1
+          fi
+
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "update=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Download the release files and verify them
+        id: verify
+        if: steps.release.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          RELEASE="${RUNNER_TEMP}/release.json"
+          mkdir -p "${RUNNER_TEMP}/release"
+          cd "${RUNNER_TEMP}/release"
+
+          # The commit the tag names now. The release workflow builds only from a signed,
+          # annotated tag, so any other kind of tag is refused.
+          TAG_REF="$(gh api "repos/${SOURCE_REPO}/git/ref/tags/${VERSION}")"
+          if [[ "$(jq -r '.ref' <<< "${TAG_REF}")" != "refs/tags/${VERSION}" || "$(jq -r '.object.type' <<< "${TAG_REF}")" != "tag" ]]; then
+            echo "ERROR: ${VERSION} is not an annotated tag" >&2
+            exit 1
+          fi
+          TAG_OBJECT="$(gh api "repos/${SOURCE_REPO}/git/tags/$(jq -r '.object.sha' <<< "${TAG_REF}")")"
+          if [[ "$(jq -r '.tag' <<< "${TAG_OBJECT}")" != "${VERSION}" || "$(jq -r '.object.type' <<< "${TAG_OBJECT}")" != "commit" ]]; then
+            echo "ERROR: tag ${VERSION} does not name a commit under its own name" >&2
+            exit 1
+          fi
+          COMMIT="$(jq -r '.object.sha' <<< "${TAG_OBJECT}")"
+          [[ "${COMMIT}" =~ ^[0-9a-f]{40}$ ]]
+
+          # The revision of the release workflow that this commit asks for: the `uses` of the one
+          # job that calls it, read from the parsed file, so that a comment or another field
+          # cannot stand in for it. It must be a full commit SHA.
+          gh api "repos/${SOURCE_REPO}/contents/.github/workflows/release.yml?ref=${COMMIT}" \
+            -H "Accept: application/vnd.github.raw" > caller-release.yml
+          SIGNER_DIGEST="$(ruby -ryaml -e '
+            doc = YAML.safe_load(File.read(ARGV[0]))
+            jobs = doc.is_a?(Hash) ? doc["jobs"] : nil
+            abort "ERROR: release.yml has no jobs" unless jobs.is_a?(Hash)
+            calls = jobs.values.map { |job| job.is_a?(Hash) ? job["uses"] : nil }
+                        .select { |uses| uses.is_a?(String) && uses.start_with?("arkavo-org/release-workflows/") }
+            abort "ERROR: release.yml does not call the release workflow exactly once" unless calls.length == 1
+            pin = /\A#{Regexp.escape(ARGV[1])}@([0-9a-f]{40})\z/.match(calls[0])
+            abort "ERROR: release.yml does not pin the release workflow by a full commit SHA" unless pin
+            puts pin[1]
+          ' caller-release.yml "${SIGNER_WORKFLOW}")"
+          [[ "${SIGNER_DIGEST}" =~ ^[0-9a-f]{40}$ ]]
+
+          FILES=(SHA256SUMS)
+          for target in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            FILES+=("certark-${VERSION}-${target}.tar.gz")
+          done
+          : > asset-ids
+          for file in "${FILES[@]}"; do
+            ASSET="$(jq -c --arg name "${file}" '[.assets[] | select(.name == $name)]' "${RELEASE}")"
+            if [[ "$(jq 'length' <<< "${ASSET}")" -ne 1 ]]; then
+              echo "ERROR: release ${VERSION} does not have exactly one ${file}" >&2
+              exit 1
+            fi
+            ASSET_ID="$(jq -r '.[0].id' <<< "${ASSET}")"
+            ASSET_DIGEST="$(jq -r '.[0].digest' <<< "${ASSET}")"
+            [[ "${ASSET_ID}" =~ ^[0-9]+$ ]]
+            if [[ ! "${ASSET_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "ERROR: release ${VERSION} records no SHA-256 for ${file}" >&2
+              exit 1
+            fi
+            # By id, so that this is the file the reading above described.
+            gh api "repos/${SOURCE_REPO}/releases/assets/${ASSET_ID}" \
+              -H "Accept: application/octet-stream" > "${file}"
+            echo "${ASSET_DIGEST#sha256:}  ${file}" | sha256sum --check --strict -
+            echo "${ASSET_ID}" >> asset-ids
+
+            # Built and signed by that revision of the release workflow, from that commit, for
+            # this tag of this repository.
+            gh attestation verify "${file}" \
+              --repo "${SOURCE_REPO}" \
+              --signer-workflow "${SIGNER_WORKFLOW}" \
+              --signer-digest "${SIGNER_DIGEST}" \
+              --source-ref "refs/tags/${VERSION}" \
+              --source-digest "${COMMIT}" \
+              --predicate-type https://slsa.dev/provenance/v1 \
+              --deny-self-hosted-runners
+          done
+
+          # The archives are the files SHA256SUMS describes.
+          : > certark.sums
+          for file in "${FILES[@]:1}"; do
+            grep -xE "[0-9a-f]{64}  ${file//./\\.}" SHA256SUMS >> certark.sums
+          done
+          test "$(wc -l < certark.sums)" -eq 3
+          sha256sum --check --strict certark.sums
+
+          echo "commit=${COMMIT}" >> "${GITHUB_OUTPUT}"
+          echo "release_id=$(jq -r '.id' "${RELEASE}")" >> "${GITHUB_OUTPUT}"
+
+      - name: Write the version and sums into the formula
+        if: steps.release.outputs.update == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/update_certark_formula.py Formula/certark.rb "${VERSION}" "${RUNNER_TEMP}/release/SHA256SUMS"
+          ruby -c Formula/certark.rb
+          git diff --stat
+
+      - name: Check the release again, then commit and push
+        if: steps.release.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          COMMIT: ${{ steps.verify.outputs.commit }}
+          RELEASE_ID: ${{ steps.verify.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          # The release and its tag are still what was verified.
+          gh api "repos/${SOURCE_REPO}/releases/${RELEASE_ID}" > "${RUNNER_TEMP}/release-now.json"
+          STATE="$(jq -r '"\(.tag_name) \(.draft) \(.prerelease) \(.immutable)"' "${RUNNER_TEMP}/release-now.json")"
+          if [[ "${STATE}" != "${VERSION} false false true" ]]; then
+            echo "ERROR: release ${VERSION} changed while it was being verified: ${STATE}" >&2
+            exit 1
+          fi
+          while IFS= read -r asset_id; do
+            if [[ "$(jq --argjson id "${asset_id}" '[.assets[] | select(.id == $id)] | length' "${RUNNER_TEMP}/release-now.json")" -ne 1 ]]; then
+              echo "ERROR: a verified file is no longer in release ${VERSION}" >&2
+              exit 1
+            fi
+          done < "${RUNNER_TEMP}/release/asset-ids"
+          TAG_OBJECT_SHA="$(gh api "repos/${SOURCE_REPO}/git/ref/tags/${VERSION}" --jq '.object.sha')"
+          COMMIT_NOW="$(gh api "repos/${SOURCE_REPO}/git/tags/${TAG_OBJECT_SHA}" --jq '.object.sha')"
+          if [[ "${COMMIT_NOW}" != "${COMMIT}" ]]; then
+            echo "ERROR: tag ${VERSION} moved while the release was being verified" >&2
+            exit 1
+          fi
+
+          if git diff --quiet -- Formula/certark.rb; then
+            echo "ERROR: the formula did not change" >&2
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/certark.rb
+          git commit -m "certark ${VERSION}"
+          git push
